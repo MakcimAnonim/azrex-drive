@@ -1,1 +1,196 @@
 
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>AZREX DRIVE — City Run</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#090d14;color:#eef3ff;font-family:system-ui,sans-serif;touch-action:none}
+#game{display:block;width:100vw;height:100vh;background:#111923}
+.hud{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+.pill{background:#101925dc;border:1px solid #34465b;border-radius:14px;padding:9px 12px;font-size:12px}
+.pill b{display:block;font-size:18px;color:#fff}
+.right{display:flex;gap:7px;align-items:flex-start}
+#sound{pointer-events:auto;border:1px solid #52667d;background:#172638;color:#fff;border-radius:12px;padding:10px 12px;font-weight:700}
+.controls{position:fixed;bottom:18px;left:16px;right:16px;display:flex;justify-content:space-between;align-items:end;pointer-events:none}
+.pad{display:grid;grid-template-columns:58px 58px 58px;grid-template-rows:58px 58px;gap:5px;pointer-events:auto}
+.ctrl{border:1px solid #71849a88;background:#142235cc;color:white;border-radius:16px;font-size:22px;font-weight:800;touch-action:none;user-select:none}
+.ctrl:active{background:#315a82}
+#gas{width:76px;height:76px;border-radius:50%;background:#174b3bde;border:2px solid #54c99a;font-size:13px}
+#brake{width:62px;height:62px;border-radius:50%;background:#512a31dd;border:2px solid #db6a77;font-size:11px;margin-right:10px}
+#hint{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#0a111de8;border:1px solid #43566d;border-radius:18px;padding:20px 22px;text-align:center;width:min(88vw,370px)}
+#hint h1{font-size:23px;margin:0 0 7px;letter-spacing:1px}
+#hint p{font-size:13px;color:#b9c7d8;line-height:1.45}
+#start{border:0;background:#53d6a0;color:#07130f;border-radius:12px;padding:12px 22px;font-weight:900;font-size:15px}
+#volume{position:fixed;right:14px;top:82px;width:125px;background:#101925dd;border:1px solid #34465b;border-radius:12px;padding:8px;font-size:11px}
+#volume input{width:100%}
+@media(min-width:800px){.controls{max-width:720px;left:50%;transform:translateX(-50%)}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud">
+ <div class="pill">AZREX DRIVE <b id="speed">0 км/ч</b></div>
+ <div class="right">
+  <div class="pill">ДЕНЬГИ<b id="cash">₽ 2 500</b></div>
+  <button id="sound">♫ БАСС: ВЫКЛ</button>
+ </div>
+</div>
+<div id="volume">ГРОМКОСТЬ <input id="vol" type="range" min="0" max="1" step=".01" value=".35"></div>
+<div class="controls">
+ <div class="pad">
+  <span></span><button class="ctrl" data-key="ArrowUp">▲</button><span></span>
+  <button class="ctrl" data-key="ArrowLeft">◀</button>
+  <button class="ctrl" data-key="ArrowDown">▼</button>
+  <button class="ctrl" data-key="ArrowRight">▶</button>
+ </div>
+ <div>
+  <button class="ctrl" id="brake">ТОРМОЗ</button>
+  <button class="ctrl" id="gas">ГАЗ</button>
+ </div>
+</div>
+<div id="hint">
+ <h1>AZREX DRIVE</h1>
+ <p>Ночной город, твоя «двенашка» и бас в багажнике. Катись по улицам, объезжай здания и собирай деньги.<br><br>Управление: стрелки / WASD или экранные кнопки.</p>
+ <button id="start">ВЫЕХАТЬ</button>
+</div>
+<script>
+(()=>{
+const c=document.getElementById('game'),ctx=c.getContext('2d');
+let W,H,dpr,started=false;
+function resize(){
+ dpr=Math.min(devicePixelRatio||1,2);
+ W=innerWidth;H=innerHeight;
+ c.width=W*dpr;c.height=H*dpr;
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+addEventListener('resize',resize);resize();
+const keys={};
+let car={x:0,y:0,a:0,v:0};
+let cam={x:0,y:0},cash=2500,dist=0;
+const blocks=[];
+for(let y=-1800;y<2200;y+=300)
+ for(let x=-1800;x<2200;x+=300)
+  blocks.push({x:x+35,y:y+35,w:205,h:205,shade:(Math.abs(x+y)%3)});
+const pickups=[];
+for(let i=0;i<35;i++)
+ pickups.push({x:(Math.random()-.5)*3400,y:(Math.random()-.5)*3400,got:false});
+function down(k){keys[k]=true}
+function up(k){keys[k]=false}
+addEventListener('keydown',e=>{
+ down(e.key.toLowerCase());down(e.key);
+ if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();
+});
+addEventListener('keyup',e=>{up(e.key.toLowerCase());up(e.key)});
+document.querySelectorAll('[data-key]').forEach(b=>{
+ let k=b.dataset.key;
+ b.addEventListener('pointerdown',e=>{e.preventDefault();down(k)});
+ ['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>up(k)));
+});
+function bindHold(el,k){
+ el.addEventListener('pointerdown',e=>{e.preventDefault();down(k)});
+ ['pointerup','pointercancel','pointerleave'].forEach(ev=>el.addEventListener(ev,()=>up(k)));
+}
+bindHold(document.getElementById('gas'),'w');
+bindHold(document.getElementById('brake'),'s');
+let audio=null,osc=null,gain=null,lfo=null;
+document.getElementById('sound').onclick=()=>{
+ if(!audio){
+  audio=new (window.AudioContext||window.webkitAudioContext)();
+  osc=audio.createOscillator();gain=audio.createGain();lfo=audio.createOscillator();
+  let lg=audio.createGain();
+  osc.type='sine';osc.frequency.value=48;lfo.frequency.value=4;lg.gain.value=10;
+  lfo.connect(lg);lg.connect(osc.frequency);osc.connect(gain);gain.connect(audio.destination);
+  gain.gain.value=0;osc.start();lfo.start();
+ }
+ if(audio.state==='suspended')audio.resume();
+ let on=gain.gain.value<.01;
+ gain.gain.setTargetAtTime(on?Number(document.getElementById('vol').value):0,audio.currentTime,.08);
+ document.getElementById('sound').textContent='♫ БАСС: '+(on?'ВКЛ':'ВЫКЛ');
+};
+document.getElementById('vol').oninput=e=>{
+ if(gain&&gain.gain.value>.01)
+  gain.gain.setTargetAtTime(Number(e.target.value),audio.currentTime,.05);
+};
+document.getElementById('start').onclick=()=>{
+ started=true;document.getElementById('hint').style.display='none';
+};
+function roundRect(x,y,w,h,r){
+ ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ ctx.fillStyle='#17212b';ctx.fillRect(0,0,W,H);
+ ctx.save();ctx.translate(W/2-cam.x,H/2-cam.y);
+ ctx.fillStyle='#303943';
+ for(let x=-2200;x<=2200;x+=300)ctx.fillRect(x-45,-2300,90,4600);
+ for(let y=-2200;y<=2200;y+=300)ctx.fillRect(-2300,y-45,4600,90);
+ ctx.strokeStyle='#77818b55';ctx.lineWidth=2;ctx.setLineDash([18,18]);
+ for(let x=-2200;x<=2200;x+=300){
+  ctx.beginPath();ctx.moveTo(x,-2300);ctx.lineTo(x,2300);ctx.stroke();
+ }
+ for(let y=-2200;y<=2200;y+=300){
+  ctx.beginPath();ctx.moveTo(-2300,y);ctx.lineTo(2300,y);ctx.stroke();
+ }
+ ctx.setLineDash([]);
+ for(const b of blocks){
+  ctx.fillStyle=['#263d43','#343b4b','#3b343b'][b.shade];
+  roundRect(b.x,b.y,b.w,b.h,14);
+  ctx.fillStyle='#566674';
+  for(let xx=0;xx<3;xx++)for(let yy=0;yy<3;yy++)
+   ctx.fillRect(b.x+20+xx*58,b.y+20+yy*55,25,18);
+ }
+ for(const p of pickups)if(!p.got){
+  ctx.fillStyle='#f4c95d';ctx.beginPath();ctx.arc(p.x,p.y,9,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#fff2b8';ctx.fillRect(p.x-2,p.y-5,4,10);
+ }
+ ctx.save();ctx.translate(car.x,car.y);ctx.rotate(car.a);
+ ctx.fillStyle='#0008';roundRect(-17,-30,42,70,9);
+ ctx.fillStyle='#b8c3ce';roundRect(-21,-34,42,68,9);
+ ctx.fillStyle='#243849';roundRect(-16,-18,32,30,6);
+ ctx.fillStyle='#8da7b9';roundRect(-15,-27,30,12,4);roundRect(-15,17,30,10,4);
+ ctx.fillStyle='#f8e9a4';ctx.fillRect(-16,-34,10,4);ctx.fillRect(6,-34,10,4);
+ ctx.fillStyle='#d94c54';ctx.fillRect(-16,30,10,4);ctx.fillRect(6,30,10,4);
+ ctx.fillStyle='#111';
+ ctx.fillRect(-23,-23,5,13);ctx.fillRect(18,-23,5,13);
+ ctx.fillRect(-23,12,5,13);ctx.fillRect(18,12,5,13);
+ ctx.restore();ctx.restore();
+ const mx=W-105,my=H-130;
+ ctx.fillStyle='#0a111ddd';roundRect(mx-66,my-66,132,132,15);
+ ctx.save();ctx.beginPath();ctx.rect(mx-60,my-60,120,120);ctx.clip();
+ ctx.translate(mx,my);ctx.scale(.055,.055);ctx.translate(-car.x,-car.y);
+ ctx.fillStyle='#596674';
+ for(const b of blocks)ctx.fillRect(b.x,b.y,b.w,b.h);
+ ctx.fillStyle='#5ce0a7';ctx.beginPath();ctx.arc(car.x,car.y,35,0,7);ctx.fill();
+ ctx.restore();
+}
+function tick(){
+ if(started){
+  let acc=(keys.w||keys.ArrowUp)?0.18:0;
+  if(keys.s||keys.ArrowDown)car.v-=.24;
+  car.v+=acc;car.v*=.985;car.v=Math.max(-3,Math.min(7,car.v));
+  let steer=(keys.a||keys.ArrowLeft)?-1:((keys.d||keys.ArrowRight)?1:0);
+  car.a+=steer*.045*(Math.abs(car.v)/4+.2)*(car.v<0?-1:1);
+  let nx=car.x+Math.sin(car.a)*car.v*2.5;
+  let ny=car.y-Math.cos(car.a)*car.v*2.5;
+  let hit=blocks.some(b=>nx>b.x-25&&nx<b.x+b.w+25&&ny>b.y-25&&ny<b.y+b.h+25);
+  if(!hit){car.x=nx;car.y=ny;dist+=Math.abs(car.v)*.02}
+  else car.v*=-.25;
+  pickups.forEach(p=>{
+   if(!p.got&&Math.hypot(p.x-car.x,p.y-car.y)<35){
+    p.got=true;cash+=250;
+    document.getElementById('cash').textContent='₽ '+cash.toLocaleString('ru-RU');
+   }
+  });
+  cam.x+=(car.x-cam.x)*.09;cam.y+=(car.y-cam.y)*.09;
+  document.getElementById('speed').textContent=Math.round(Math.abs(car.v)*24)+' км/ч';
+ }
+ draw();requestAnimationFrame(tick);
+}
+tick();
+})();
+</script>
+</body>
+</html>
